@@ -15,8 +15,10 @@ export const getStyle = () => {
   return style;
 };
 
+// Null until Twitch renders the column. Plasmo keeps calling this until it
+// gets an element, but its getter type leaves null out, hence the cast.
 export const getInlineAnchor: PlasmoGetInlineAnchor = () =>
-  document.querySelector(`.right-column__toggle-visibility`);
+  document.querySelector(`.right-column__toggle-visibility`) as Element;
 
 export const getShadowHostId = () => "plasmo-searchsen-btn";
 
