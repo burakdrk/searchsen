@@ -7,6 +7,7 @@ import {
   SevenTVService,
   ThirdPartyEmoteService
 } from "~utils/background/emotes";
+import { gqlFetch } from "~utils/background/gql";
 
 export type GetLogsFromTwitchRequest = {
   tokens: TwitchTokens;
@@ -56,15 +57,14 @@ const handler: PlasmoMessaging.MessageHandler<
   }
 
   try {
-    const apiRes = await fetch(`https://gql.twitch.tv/gql`, {
-      method: "POST",
-      headers: {
+    const apiRes = await gqlFetch(
+      {
         Authorization: tokens.oauth,
         "Client-Id": tokens.client_id,
         "X-Device-Id": tokens.unique_id,
         "Client-Integrity": storedIntegrity
       },
-      body: JSON.stringify([
+      JSON.stringify([
         {
           operationName: "VideoCommentsByOffsetOrCursor",
           variables: {
@@ -80,13 +80,30 @@ const handler: PlasmoMessaging.MessageHandler<
           }
         }
       ])
-    });
+    );
 
     if (!apiRes.ok) {
       throw new Error();
     }
 
     const data = await apiRes.json();
+
+    // Twitch answers a failed integrity check with HTTP 200 and no comments
+    if (!data[0]?.data?.video?.comments) {
+      console.log(data[0]?.errors);
+
+      const integrityFailed = data[0]?.errors?.some(
+        (e: { extensions?: { code?: string } }) =>
+          e.extensions?.code === "IntegrityCheckFailed"
+      );
+
+      res.send({
+        error: integrityFailed
+          ? "Twitch blocked the chat download (integrity check failed). Reload the page and try again."
+          : "Error fetching logs"
+      });
+      return;
+    }
 
     const logArr: Logs[] = [];
 

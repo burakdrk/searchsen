@@ -206,7 +206,7 @@ async function fetchFromTwitch(
 
     const res = await getLogsFromTwitch({ tokens, offset, cursor, channelID });
     if (!res.data) {
-      throw new Error("Error fetching logs");
+      throw new Error(res.error || "Error fetching logs");
     }
 
     result.logs = result.logs.concat(res.data.logs);

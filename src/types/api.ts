@@ -33,7 +33,8 @@ export type Emote = {
 
 export type TwitchTokens = {
   video_id: string;
-  oauth: string;
+  /** Missing when the viewer is logged out. */
+  oauth?: string;
   client_id: string;
   unique_id: string;
 };
