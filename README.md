@@ -27,9 +27,9 @@ CI lints, builds and type-checks every pull request, and attaches both zips to t
 Publishing follows the version in `package.json`:
 
 1. Merge pull requests into `main` as usual. Nothing is published while the version stays the same.
-2. To release, merge a pull request that bumps `version`. The Publish workflow submits that build to the Chrome Web Store and then to Mozilla Add-ons. Once both have accepted it, it creates the `v<version>` tag and a GitHub release with both zips.
+2. To release, merge a pull request that bumps `version`. The Publish workflow submits that build to the Chrome Web Store (through Google's API) and then to Mozilla Add-ons (with Mozilla's `web-ext`). Once both have accepted it, it creates the `v<version>` tag and a GitHub release with both zips.
 
-The store credentials are repository secrets: `CHROME_PUBLISHER_ID`, `CHROME_CLIENT_ID`, `CHROME_CLIENT_SECRET`, `CHROME_REFRESH_TOKEN`, `FIREFOX_API_KEY` and `FIREFOX_API_SECRET`. What to do when a store submission fails is described at the top of [publish.yml](.github/workflows/publish.yml).
+The store credentials are repository secrets: `CHROME_PUBLISHER_ID`, `CHROME_SERVICE_ACCOUNT_KEY` (the JSON key of a Google Cloud service account added to the publisher account), `FIREFOX_API_KEY` and `FIREFOX_API_SECRET`. What to do when a store submission fails is described at the top of [publish.yml](.github/workflows/publish.yml).
 
 ## Where to get
 

@@ -9,12 +9,15 @@ name: Publish
 # Order: Chrome first, Mozilla second, tag and release last. Nothing is tagged
 # unless both stores accepted the version.
 #
+# Chrome is reached through Google's own API (.github/scripts/publish-chrome.sh),
+# Mozilla through Mozilla's web-ext.
+#
 # If a store job fails:
 #   - Chrome failed: nothing reached Mozilla. Fix the cause and re-run.
 #   - Mozilla failed after Chrome succeeded: fix the cause and use
 #     "Re-run failed jobs" on that run. That repeats only the Mozilla job and
-#     then creates the release. "Re-run all jobs" or a new push would send the
-#     same version to Chrome a second time.
+#     then creates the release. The Chrome job is also safe to repeat: it
+#     uploads nothing when the store already has the version.
 #   - A code change is needed: bump the version again, so both stores get the
 #     same code under one version number.
 #   - A store was finished by hand: create the v<version> tag and release by
@@ -92,21 +95,27 @@ jobs:
       - name: Fail if a store secret is missing
         env:
           CHROME_PUBLISHER_ID: ${{ secrets.CHROME_PUBLISHER_ID }}
-          CHROME_CLIENT_ID: ${{ secrets.CHROME_CLIENT_ID }}
-          CHROME_CLIENT_SECRET: ${{ secrets.CHROME_CLIENT_SECRET }}
-          CHROME_REFRESH_TOKEN: ${{ secrets.CHROME_REFRESH_TOKEN }}
+          CHROME_SERVICE_ACCOUNT_KEY: ${{ secrets.CHROME_SERVICE_ACCOUNT_KEY }}
           FIREFOX_API_KEY: ${{ secrets.FIREFOX_API_KEY }}
           FIREFOX_API_SECRET: ${{ secrets.FIREFOX_API_SECRET }}
         run: |
-          missing=0
-          for name in CHROME_PUBLISHER_ID CHROME_CLIENT_ID CHROME_CLIENT_SECRET \
-            CHROME_REFRESH_TOKEN FIREFOX_API_KEY FIREFOX_API_SECRET; do
+          failed=0
+          for name in CHROME_PUBLISHER_ID CHROME_SERVICE_ACCOUNT_KEY \
+            FIREFOX_API_KEY FIREFOX_API_SECRET; do
             if [ -z "${!name}" ]; then
               echo "::error::Repository secret $name is not set."
-              missing=1
+              failed=1
             fi
           done
-          exit "$missing"
+
+          # The key must be the JSON file Google Cloud hands out, pasted whole.
+          if [ -n "$CHROME_SERVICE_ACCOUNT_KEY" ] &&
+            ! printf '%s' "$CHROME_SERVICE_ACCOUNT_KEY" |
+              jq -e 'has("client_email") and has("private_key")' > /dev/null 2>&1; then
+            echo "::error::Repository secret CHROME_SERVICE_ACCOUNT_KEY is not a service account JSON key."
+            failed=1
+          fi
+          exit "$failed"
 
   build:
     name: Build
@@ -166,36 +175,25 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
+      # Only for the script below. Nothing is installed in this job: it runs
+      # curl, jq and openssl from the runner image.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 22
-          cache: pnpm
-
-      # chrome-webstore-upload-cli comes from the lockfile, not from npx.
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: extension-zips
           path: build
 
-      # Without a sub-command the tool uploads the zip and then publishes it,
-      # which sends it to review.
+      # Uploads the zip and submits it for review.
       - name: Upload and publish
         env:
-          EXTENSION_ID: jncopnckeaddkmiajjmpoglomkhcdfkn
-          PUBLISHER_ID: ${{ secrets.CHROME_PUBLISHER_ID }}
-          CLIENT_ID: ${{ secrets.CHROME_CLIENT_ID }}
-          CLIENT_SECRET: ${{ secrets.CHROME_CLIENT_SECRET }}
-          REFRESH_TOKEN: ${{ secrets.CHROME_REFRESH_TOKEN }}
-        run: pnpm exec chrome-webstore-upload --source build/chrome-mv3-prod.zip
+          CHROME_SERVICE_ACCOUNT_KEY: ${{ secrets.CHROME_SERVICE_ACCOUNT_KEY }}
+          CHROME_PUBLISHER_ID: ${{ secrets.CHROME_PUBLISHER_ID }}
+          CHROME_EXTENSION_ID: jncopnckeaddkmiajjmpoglomkhcdfkn
+          VERSION: ${{ needs.check.outputs.version }}
+        run: bash .github/scripts/publish-chrome.sh build/chrome-mv3-prod.zip "$VERSION"
 
   firefox:
     name: Mozilla Add-ons
