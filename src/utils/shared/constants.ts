@@ -12,3 +12,9 @@ export const SAVED_API_LINKS = [
 export const CHUNKED_MESSAGE_FLAG = "CHUNKED_MESSAGE_FLAG";
 
 export const MAX_CHUNK_SIZE = 31 * 1024 * 1024; // 31Mb
+
+/**
+ * Sent to a tab to show or hide the Searchsen panel. The panel's content
+ * script answers `true`; a tab without it gives no answer.
+ */
+export const TOGGLE_PANEL_MESSAGE = "searchsen_togglePanel";

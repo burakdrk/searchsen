@@ -11,6 +11,13 @@
 
 A browser extension created with Plasmo framework that allows you to search and analyze the chat of Twitch VODs.
 
+## Usage
+
+Open a Twitch VOD, then show or hide the search panel with either of these:
+
+- the search button at the top of the VOD's chat
+- the Searchsen icon in the browser toolbar (it is in the browser's extensions menu unless you pin it). It does not depend on Twitch's page layout, so it still works where the button in the chat is missing.
+
 ## Building
 
 Requirements: Node.js 22 and pnpm 10.12.4, the version pinned by `packageManager` in `package.json` (`corepack enable` installs it). CI builds on Ubuntu with these versions.
