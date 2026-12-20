@@ -1,0 +1,277 @@
+name: Publish
+
+# Submits the extension to the Chrome Web Store and Mozilla Add-ons when the
+# version in package.json has no v<version> tag yet, then tags it and creates
+# the GitHub release. A push to main that does not bump the version stops
+# after the first job. Merging the version bump is the approval: there is no
+# environment and no reviewer gate.
+#
+# Order: Chrome first, Mozilla second, tag and release last. Nothing is tagged
+# unless both stores accepted the version.
+#
+# If a store job fails:
+#   - Chrome failed: nothing reached Mozilla. Fix the cause and re-run.
+#   - Mozilla failed after Chrome succeeded: fix the cause and use
+#     "Re-run failed jobs" on that run. That repeats only the Mozilla job and
+#     then creates the release. "Re-run all jobs" or a new push would send the
+#     same version to Chrome a second time.
+#   - A code change is needed: bump the version again, so both stores get the
+#     same code under one version number.
+#   - A store was finished by hand: create the v<version> tag and release by
+#     hand as well. Once the tag exists this workflow does nothing.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One publish at a time. A run that waited behind another sees its tag and stops.
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Check version
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      publish: ${{ steps.version.outputs.publish }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Compare package.json version with existing tags
+        id: version
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::Publishing only runs from main, not from $GITHUB_REF."
+            exit 1
+          fi
+
+          version=$(jq -er .version package.json)
+          if ! [[ "$version" =~ ^[0-9]+(\.[0-9]+){0,3}$ ]]; then
+            echo "::error::package.json version '$version' is not a plain dotted number."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+          # ls-remote exits 0 when the tag exists and 2 when it does not.
+          # Anything else is a failed lookup and must not count as "no tag".
+          status=0
+          git ls-remote --exit-code --tags origin "refs/tags/v$version" > /dev/null || status=$?
+          case "$status" in
+            0)
+              echo "publish=false" >> "$GITHUB_OUTPUT"
+              echo "::notice::v$version is already tagged. Nothing to publish."
+              ;;
+            2)
+              echo "publish=true" >> "$GITHUB_OUTPUT"
+              echo "::notice::v$version has no tag yet. Publishing."
+              ;;
+            *)
+              echo "::error::Could not look up tag v$version (git ls-remote exited with $status)."
+              exit 1
+              ;;
+          esac
+
+  # Runs before anything is built or submitted, so a missing secret cannot
+  # leave one store updated and the other not.
+  preflight:
+    name: Check store secrets
+    needs: check
+    if: needs.check.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fail if a store secret is missing
+        env:
+          CHROME_PUBLISHER_ID: ${{ secrets.CHROME_PUBLISHER_ID }}
+          CHROME_CLIENT_ID: ${{ secrets.CHROME_CLIENT_ID }}
+          CHROME_CLIENT_SECRET: ${{ secrets.CHROME_CLIENT_SECRET }}
+          CHROME_REFRESH_TOKEN: ${{ secrets.CHROME_REFRESH_TOKEN }}
+          FIREFOX_API_KEY: ${{ secrets.FIREFOX_API_KEY }}
+          FIREFOX_API_SECRET: ${{ secrets.FIREFOX_API_SECRET }}
+        run: |
+          missing=0
+          for name in CHROME_PUBLISHER_ID CHROME_CLIENT_ID CHROME_CLIENT_SECRET \
+            CHROME_REFRESH_TOKEN FIREFOX_API_KEY FIREFOX_API_SECRET; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Repository secret $name is not set."
+              missing=1
+            fi
+          done
+          exit "$missing"
+
+  build:
+    name: Build
+    needs: check
+    if: needs.check.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build and zip (chrome-mv3)
+        run: pnpm package:chrome-mv3
+
+      - name: Build and zip (firefox-mv2)
+        run: pnpm package:firefox-mv2
+
+      # Catch what Mozilla's validator would reject before Chrome is submitted.
+      - name: Validate the Firefox build
+        run: pnpm exec web-ext lint --no-config-discovery --source-dir build/firefox-mv2-prod
+
+      - name: Check that both builds carry the version being published
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          for target in chrome-mv3 firefox-mv2; do
+            built=$(jq -er .version "build/$target-prod/manifest.json")
+            if [ "$built" != "$VERSION" ]; then
+              echo "::error::$target manifest has version $built, expected $VERSION."
+              exit 1
+            fi
+          done
+
+      # The store jobs and the release all use these exact files.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: extension-zips
+          path: |
+            build/chrome-mv3-prod.zip
+            build/firefox-mv2-prod.zip
+          if-no-files-found: error
+
+  chrome:
+    name: Chrome Web Store
+    needs: [check, preflight, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: pnpm
+
+      # chrome-webstore-upload-cli comes from the lockfile, not from npx.
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: extension-zips
+          path: build
+
+      # Without a sub-command the tool uploads the zip and then publishes it,
+      # which sends it to review.
+      - name: Upload and publish
+        env:
+          EXTENSION_ID: jncopnckeaddkmiajjmpoglomkhcdfkn
+          PUBLISHER_ID: ${{ secrets.CHROME_PUBLISHER_ID }}
+          CLIENT_ID: ${{ secrets.CHROME_CLIENT_ID }}
+          CLIENT_SECRET: ${{ secrets.CHROME_CLIENT_SECRET }}
+          REFRESH_TOKEN: ${{ secrets.CHROME_REFRESH_TOKEN }}
+        run: pnpm exec chrome-webstore-upload --source build/chrome-mv3-prod.zip
+
+  firefox:
+    name: Mozilla Add-ons
+    # After Chrome on purpose: a version number sent to Mozilla can never be
+    # used again, so it goes last.
+    needs: [check, preflight, build, chrome]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: pnpm
+
+      # web-ext comes from the lockfile, not from npx.
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: extension-zips
+          path: build
+
+      - name: Unpack the Firefox build
+        run: unzip -q build/firefox-mv2-prod.zip -d build/firefox-mv2-prod
+
+      # The shipped code is bundled, so Mozilla's reviewers need the source to
+      # rebuild it. README.md in the archive holds the build instructions.
+      - name: Archive the source for Mozilla's reviewers
+        run: git archive --format=zip --output="$RUNNER_TEMP/searchsen-source.zip" HEAD
+
+      # --approval-timeout 0: return once the version is submitted instead of
+      # waiting for the review to finish.
+      - name: Submit to Mozilla Add-ons
+        env:
+          WEB_EXT_API_KEY: ${{ secrets.FIREFOX_API_KEY }}
+          WEB_EXT_API_SECRET: ${{ secrets.FIREFOX_API_SECRET }}
+        run: >
+          pnpm exec web-ext sign
+          --no-config-discovery
+          --no-input
+          --channel listed
+          --source-dir build/firefox-mv2-prod
+          --artifacts-dir "$RUNNER_TEMP/web-ext-artifacts"
+          --upload-source-code "$RUNNER_TEMP/searchsen-source.zip"
+          --approval-timeout 0
+
+  release:
+    name: Tag and release
+    needs: [check, chrome, firefox]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: extension-zips
+          path: build
+
+      # Creates the tag at the commit that was built, and the release with it.
+      - name: Create tag and GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.check.outputs.version }}
+        run: >
+          gh release create "v$VERSION"
+          build/chrome-mv3-prod.zip
+          build/firefox-mv2-prod.zip
+          --target "$GITHUB_SHA"
+          --title "Searchsen v$VERSION"
+          --generate-notes

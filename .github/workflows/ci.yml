@@ -1,0 +1,69 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # The ruleset on main requires the check named "ci". Renaming this job
+  # means updating the ruleset too.
+  ci:
+    name: ci
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Installs the pnpm version named by "packageManager" in package.json.
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Build and zip (chrome-mv3)
+        run: pnpm package:chrome-mv3
+
+      - name: Build and zip (firefox-mv2)
+        run: pnpm package:firefox-mv2
+
+      # Needs the .plasmo types that the build generates.
+      - name: Type-check
+        run: pnpm typecheck
+
+      # The same validation Mozilla Add-ons runs on upload. Fails on errors,
+      # not on warnings.
+      - name: Validate the Firefox build
+        run: pnpm exec web-ext lint --no-config-discovery --source-dir build/firefox-mv2-prod
+
+      # Uploaded as plain zips: download one, unzip it and load it unpacked.
+      - name: Upload chrome-mv3-prod.zip
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: build/chrome-mv3-prod.zip
+          archive: false
+          if-no-files-found: error
+
+      - name: Upload firefox-mv2-prod.zip
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: build/firefox-mv2-prod.zip
+          archive: false
+          if-no-files-found: error

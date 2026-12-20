@@ -32,8 +32,9 @@ dist/
 # plasmo - https://www.plasmo.com
 .plasmo
 
-# bpp - http://bpp.browser.market/
+# store submission
 keys.json
+web-ext-artifacts/
 
 # typescript
-.tsbuildinfo
+*.tsbuildinfo

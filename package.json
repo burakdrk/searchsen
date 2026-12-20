@@ -4,9 +4,11 @@
   "version": "4.0.3",
   "description": "Browser extension to search and analyze the chat logs of Twitch VODs",
   "author": "Burak Duruk",
+  "packageManager": "pnpm@10.12.4",
   "scripts": {
     "dev": "plasmo dev",
     "lint": "eslint . --ext .ts,.tsx",
+    "typecheck": "tsc --noEmit",
     "build": "pnpm lint && plasmo build --hoist",
     "build:firefox-mv2": "pnpm run build -- --target=firefox-mv2",
     "build:firefox-mv3": "pnpm run build -- --target=firefox-mv3",
@@ -46,6 +48,7 @@
     "@typescript-eslint/eslint-plugin": "^7.18.0",
     "@typescript-eslint/parser": "^7.18.0",
     "autoprefixer": "^10.4.20",
+    "chrome-webstore-upload-cli": "4.0.2",
     "eslint": "^8.57.1",
     "eslint-config-airbnb-typescript": "18.0.0",
     "eslint-config-prettier": "9.1.0",
@@ -61,9 +64,15 @@
     "prettier-plugin-classnames": "^0.7.5",
     "prettier-plugin-tailwindcss": "^0.6.9",
     "tailwindcss": "^3.4.17",
-    "typescript": "5.3.3"
+    "typescript": "5.3.3",
+    "web-ext": "10.10.0"
   },
   "manifest": {
+    "browser_specific_settings": {
+      "gecko": {
+        "id": "{4fe2c259-9f7f-4636-8cb9-9d2f25115f6d}"
+      }
+    },
     "host_permissions": [
       "*://*.twitch.tv/*"
     ],
