@@ -87,3 +87,7 @@ export const getLogsFromTwitch = ({
     }
   });
 };
+
+export const panelReady = () => {
+  return sendToBackground({ name: "panelReady" });
+};
