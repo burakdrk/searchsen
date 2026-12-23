@@ -1,9 +1,10 @@
 import type { PlasmoMessaging } from "@plasmohq/messaging";
 import type { GenericResponseBody } from "~types";
+import { gqlFetch } from "~utils/background/gql";
 
 export type GetVODInfoRequest = {
   video_id: string;
-  oauth: string;
+  oauth?: string;
   client_id: string;
 };
 
@@ -26,13 +27,12 @@ const handler: PlasmoMessaging.MessageHandler<
   const { video_id, oauth, client_id } = req.body;
 
   try {
-    const apiRes = await fetch(`https://gql.twitch.tv/gql`, {
-      method: "POST",
-      headers: {
+    const apiRes = await gqlFetch(
+      {
         Authorization: oauth,
         "Client-ID": client_id
       },
-      body: JSON.stringify([
+      JSON.stringify([
         {
           operationName: "VideoMetadata",
           variables: {
@@ -48,7 +48,7 @@ const handler: PlasmoMessaging.MessageHandler<
           }
         }
       ])
-    });
+    );
 
     if (!apiRes.ok) {
       throw new Error();
